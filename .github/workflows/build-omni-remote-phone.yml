@@ -42,14 +42,14 @@ jobs:
           path: omni-remote-phone/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 30
-      - name: Publish stable direct-download APK
+      - name: Publish APK to stable download branch
         env:
-          GH_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: "0"
         run: |
-          mkdir -p release-assets
-          cp omni-remote-phone/app/build/outputs/apk/debug/app-debug.apk release-assets/OmniRemote-Phone.apk
-          tag="omni-remote-phone-latest"
-          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "OmniRemote Phone APK (Latest)" --notes "Latest debug-signed OmniRemote Phone companion APK. Install on an Android phone and pair with the OmniRemote TV receiver."
-          fi
-          gh release upload "$tag" release-assets/OmniRemote-Phone.apk --repo "$GITHUB_REPOSITORY" --clobber
+          cp omni-remote-phone/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/OmniRemote-Phone.apk"
+          git branch -D apk-download-phone || true
+          git switch --orphan apk-download-phone
+          cp "$RUNNER_TEMP/OmniRemote-Phone.apk" OmniRemote-Phone.apk
+          git add --force OmniRemote-Phone.apk
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Publish latest OmniRemote Phone APK"
+          git push --force origin HEAD:apk-download-phone
