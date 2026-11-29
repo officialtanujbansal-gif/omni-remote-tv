@@ -2,6 +2,15 @@
 
 OmniRemote TV is a direct phone-to-TV remote for Android TV / Google TV and compatible Fire TV devices.
 
+## Download APKs
+
+Install the latest debug-signed APKs directly:
+
+- **[Download OmniRemote TV receiver APK](https://github.com/officialtanujbansal-gif/omni-remote-tv/releases/download/omni-remote-tv-latest/OmniRemote-TV.apk)** — install this on the Android TV / Google TV / compatible Fire TV.
+- **[Download OmniRemote Phone companion APK](https://github.com/officialtanujbansal-gif/omni-remote-tv/releases/download/omni-remote-phone-latest/OmniRemote-Phone.apk)** — install this on the Android phone.
+
+These stable links are refreshed by the respective GitHub Actions build whenever a new APK build succeeds. The APKs are debug-signed sideload builds, not Google Play / Amazon Appstore releases.
+
 ## Local connection: Bluetooth Classic
 
 The TV receiver and native Android phone companion use one persistent **Bluetooth Classic RFCOMM** connection. The TV hosts a secure Bluetooth server socket; the phone connects as the client. Button presses are sent over the already-open socket, not through a new connection for each command.
@@ -34,22 +43,17 @@ The RFCOMM socket is created with Android's secure Bluetooth service-record API.
 
 ### 1. Install the TV receiver
 
-Use the debug APK from the GitHub Actions artifact **OmniRemote-TV-Android-APK**:
-
-1. Open the repository **Actions** tab.
-2. Open **Build OmniRemote TV Android APK**.
-3. Download and extract the artifact.
-4. Sideload `app-debug.apk` onto the Android TV / Google TV / Fire TV device.
+Download the [OmniRemote TV APK](https://github.com/officialtanujbansal-gif/omni-remote-tv/releases/download/omni-remote-tv-latest/OmniRemote-TV.apk), then sideload it onto the TV.
 
 For Fire TV, enable Developer Options / ADB Debugging and install from a computer on the same LAN:
 
 ```bash
-adb install -r app-debug.apk
+adb install -r OmniRemote-TV.apk
 ```
 
 ### 2. Install the Android phone companion
 
-Use the artifact **OmniRemote-Phone-Android-APK** from the **Build OmniRemote Phone APK** workflow. Install the included `app-debug.apk` on an Android phone.
+Download the [OmniRemote Phone APK](https://github.com/officialtanujbansal-gif/omni-remote-tv/releases/download/omni-remote-phone-latest/OmniRemote-Phone.apk) and install it on an Android phone.
 
 ### 3. Pair once in Bluetooth Settings
 
@@ -87,7 +91,7 @@ Output path for each project:
 app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Both builds are debug-signed sideload artifacts, not Google Play / Amazon Appstore releases.
+Both builds are debug-signed sideload artifacts, not store releases.
 
 ## Bluetooth protocol
 
@@ -111,4 +115,4 @@ The separate `phone-remote/` browser app and `cloud-relay/` service are retained
 
 ## Current validation
 
-The previous WebSocket-based Android receiver built successfully before this Bluetooth replacement. The replacement Bluetooth receiver and the new native phone companion have been committed, but their latest APK build and physical-device testing must pass before treating this Bluetooth revision as verified. A CI build only proves compilation; it cannot confirm whether a specific TV vendor allows its app to host an incoming RFCOMM connection.
+The latest TV receiver APK and native phone companion APK both built successfully in GitHub Actions. The cloud relay integration test also passed. CI confirms compilation and automated relay tests; it does not replace physical pairing and command testing on the exact TV / Fire TV hardware. Vendor firmware may still restrict incoming Bluetooth RFCOMM connections or particular system actions.
