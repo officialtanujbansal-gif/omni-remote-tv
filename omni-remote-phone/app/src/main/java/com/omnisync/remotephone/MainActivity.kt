@@ -183,7 +183,10 @@ class MainActivity : Activity() {
 
         connectButton = button("DISCONNECT", false)
         connectButton.visibility = View.GONE
-        connectButton.setOnClickListener { disconnectTransport("Disconnected by user") }
+        connectButton.setOnClickListener {
+            disconnectTransport("Disconnected by user")
+            if (mode == Mode.BLUETOOTH) refreshPairedDevices() else startWifiDiscovery(false)
+        }
         root.addView(connectButton, margin(top = 10))
 
         remotePanel = LinearLayout(this).apply {
@@ -497,6 +500,7 @@ class MainActivity : Activity() {
     }
 
     private fun connectWifi(host: String, port: Int, displayName: String) {
+        val enteredPairingCode = pairingCodeInput.text.toString().trim()
         disconnectTransport("Connecting over Wi-Fi…")
         stopWifiDiscovery()
         statusText.text = "Connecting to $displayName at $host:$port…"
@@ -513,7 +517,7 @@ class MainActivity : Activity() {
                 val identity = remoteIdentity()
                 val pairKey = "wifi_paired_" + displayName.hashCode()
                 val alreadyPaired = getPreferences(Context.MODE_PRIVATE).getBoolean(pairKey, false)
-                val code = if (alreadyPaired) "" else pairingCodeInput.text.toString().trim()
+                val code = if (alreadyPaired) "" else enteredPairingCode
                 if (!alreadyPaired && code.length != 6) throw IllegalStateException("Enter the six-digit Wi-Fi pairing code displayed on the TV.")
                 val hello = JSONObject()
                     .put("type", "wifi_hello")
@@ -642,6 +646,8 @@ class MainActivity : Activity() {
         if (::statusText.isInitialized && message.isNotBlank()) statusText.text = message
         if (::remotePanel.isInitialized) remotePanel.visibility = View.GONE
         if (::connectButton.isInitialized) connectButton.visibility = View.GONE
+        if (::bluetoothPanel.isInitialized) bluetoothPanel.visibility = if (mode == Mode.BLUETOOTH) View.VISIBLE else View.GONE
+        if (::wifiPanel.isInitialized) wifiPanel.visibility = if (mode == Mode.WIFI) View.VISIBLE else View.GONE
     }
 
     private fun stopWifiDiscovery() {
