@@ -55,6 +55,16 @@ class BluetoothReceiverService : Service() {
                 start()
             }
         }
+        if (wifiReceiver == null) {
+            wifiReceiver = WifiReceiverServer(this) { status, code ->
+                val event = Intent(ACTION_STATUS).setPackage(packageName)
+                    .putExtra("status", status)
+                    .putExtra("wifi_code", code)
+                sendBroadcast(event)
+                updateNotification(status)
+            }
+            wifiReceiver?.start()
+        }
         return START_STICKY
     }
 
