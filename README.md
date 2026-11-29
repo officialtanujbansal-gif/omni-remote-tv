@@ -6,10 +6,10 @@ OmniRemote TV is a direct phone-to-TV remote for Android TV / Google TV and comp
 
 Install the latest debug-signed APKs directly:
 
-- **[Download OmniRemote TV receiver APK](https://github.com/officialtanujbansal-gif/omni-remote-tv/releases/download/omni-remote-tv-latest/OmniRemote-TV.apk)** — install this on the Android TV / Google TV / compatible Fire TV.
-- **[Download OmniRemote Phone companion APK](https://github.com/officialtanujbansal-gif/omni-remote-tv/releases/download/omni-remote-phone-latest/OmniRemote-Phone.apk)** — install this on the Android phone.
+- **[Download OmniRemote TV receiver APK](https://raw.githubusercontent.com/officialtanujbansal-gif/omni-remote-tv/apk-download-tv/OmniRemote-TV.apk)** — install this on the Android TV / Google TV / compatible Fire TV.
+- **[Download OmniRemote Phone companion APK](https://raw.githubusercontent.com/officialtanujbansal-gif/omni-remote-tv/apk-download-phone/OmniRemote-Phone.apk)** — install this on the Android phone.
 
-These stable links are refreshed by the respective GitHub Actions build whenever a new APK build succeeds. The APKs are debug-signed sideload builds, not Google Play / Amazon Appstore releases.
+These stable raw-file links are updated by the corresponding GitHub Actions workflow whenever a new APK build succeeds. The APKs are debug-signed sideload builds, not Google Play / Amazon Appstore releases.
 
 ## Local connection: Bluetooth Classic
 
@@ -43,7 +43,7 @@ The RFCOMM socket is created with Android's secure Bluetooth service-record API.
 
 ### 1. Install the TV receiver
 
-Download the [OmniRemote TV APK](https://github.com/officialtanujbansal-gif/omni-remote-tv/releases/download/omni-remote-tv-latest/OmniRemote-TV.apk), then sideload it onto the TV.
+Download the [OmniRemote TV APK](https://raw.githubusercontent.com/officialtanujbansal-gif/omni-remote-tv/apk-download-tv/OmniRemote-TV.apk), then sideload it onto the TV.
 
 For Fire TV, enable Developer Options / ADB Debugging and install from a computer on the same LAN:
 
@@ -53,7 +53,7 @@ adb install -r OmniRemote-TV.apk
 
 ### 2. Install the Android phone companion
 
-Download the [OmniRemote Phone APK](https://github.com/officialtanujbansal-gif/omni-remote-tv/releases/download/omni-remote-phone-latest/OmniRemote-Phone.apk) and install it on an Android phone.
+Download the [OmniRemote Phone APK](https://raw.githubusercontent.com/officialtanujbansal-gif/omni-remote-tv/apk-download-phone/OmniRemote-Phone.apk) and install it on an Android phone.
 
 ### 3. Pair once in Bluetooth Settings
 
