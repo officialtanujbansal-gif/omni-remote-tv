@@ -10,7 +10,7 @@ on:
       - ".github/workflows/build-omni-remote-tv.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: omni-remote-tv-android-main
@@ -35,10 +35,21 @@ jobs:
       - name: Build debug APK
         run: gradle --no-daemon --stacktrace :app:assembleDebug
         working-directory: omni-remote-tv
-      - name: Upload Android TV APK
+      - name: Upload Android TV APK as workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: OmniRemote-TV-Android-APK
           path: omni-remote-tv/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 30
+      - name: Publish stable direct-download APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p release-assets
+          cp omni-remote-tv/app/build/outputs/apk/debug/app-debug.apk release-assets/OmniRemote-TV.apk
+          tag="omni-remote-tv-latest"
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "OmniRemote TV APK (Latest)" --notes "Latest debug-signed OmniRemote TV receiver APK. Sideload on Android TV / Google TV / compatible Fire TV."
+          fi
+          gh release upload "$tag" release-assets/OmniRemote-TV.apk --repo "$GITHUB_REPOSITORY" --clobber
