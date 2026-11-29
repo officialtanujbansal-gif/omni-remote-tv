@@ -42,14 +42,14 @@ jobs:
           path: omni-remote-tv/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 30
-      - name: Publish stable direct-download APK
+      - name: Publish APK to stable download branch
         env:
-          GH_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: "0"
         run: |
-          mkdir -p release-assets
-          cp omni-remote-tv/app/build/outputs/apk/debug/app-debug.apk release-assets/OmniRemote-TV.apk
-          tag="omni-remote-tv-latest"
-          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "OmniRemote TV APK (Latest)" --notes "Latest debug-signed OmniRemote TV receiver APK. Sideload on Android TV / Google TV / compatible Fire TV."
-          fi
-          gh release upload "$tag" release-assets/OmniRemote-TV.apk --repo "$GITHUB_REPOSITORY" --clobber
+          cp omni-remote-tv/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/OmniRemote-TV.apk"
+          git branch -D apk-download-tv || true
+          git switch --orphan apk-download-tv
+          cp "$RUNNER_TEMP/OmniRemote-TV.apk" OmniRemote-TV.apk
+          git add --force OmniRemote-TV.apk
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Publish latest OmniRemote TV APK"
+          git push --force origin HEAD:apk-download-tv
