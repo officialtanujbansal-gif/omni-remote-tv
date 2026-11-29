@@ -25,6 +25,7 @@ class MainActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var pairingText: TextView
     private lateinit var capabilityText: TextView
+    private lateinit var wifiCodeText: TextView
     private lateinit var startButton: Button
 
     private val events = object : BroadcastReceiver() {
@@ -32,6 +33,7 @@ class MainActivity : Activity() {
             if (intent.action == BluetoothReceiverService.ACTION_STATUS) {
                 statusText.text = intent.getStringExtra("status") ?: "Bluetooth receiver ready"
                 pairingText.text = intent.getStringExtra("device") ?: pairingText.text
+                intent.getStringExtra("wifi_code")?.let { wifiCodeText.text = "Wi-Fi pairing code: $it" }
             }
         }
     }
@@ -55,7 +57,7 @@ class MainActivity : Activity() {
         scroll.addView(root)
         setContentView(scroll)
 
-        root.addView(text("OMNISYNC SYSTEMS  /  BLUETOOTH RECEIVER", 11, Color.rgb(255, 74, 91), true))
+        root.addView(text("OMNISYNC SYSTEMS  /  TV RECEIVER", 11, Color.rgb(255, 74, 91), true))
         root.addView(text("OMNI REMOTE TV", 30, Color.WHITE, true), margin(top = 8))
         root.addView(text("DIRECT PHONE-TO-TV CONTROL", 11, Color.rgb(142, 149, 164), true), margin(top = 4))
 
@@ -65,8 +67,10 @@ class MainActivity : Activity() {
         root.addView(text("PAIRING DEVICE", 10, Color.rgb(142, 149, 164), true), margin(top = 22))
         pairingText = text("No phone connected", 21, Color.WHITE, true)
         root.addView(pairingText, margin(top = 5))
+        wifiCodeText = text("Wi-Fi pairing code: starting…", 18, Color.rgb(255, 198, 105), true)
+        root.addView(wifiCodeText, margin(top = 16))
 
-        startButton = button("START BLUETOOTH RECEIVER")
+        startButton = button("START BLUETOOTH + WI-FI RECEIVERS")
         startButton.setOnClickListener { prepareBluetooth() }
         root.addView(startButton, margin(top = 22))
 
@@ -87,9 +91,9 @@ class MainActivity : Activity() {
             12, Color.rgb(157, 164, 177), false
         ), margin(top = 8))
 
-        root.addView(text("LOCAL CONNECTION ONLY", 10, Color.rgb(255, 74, 91), true), margin(top = 20))
+        root.addView(text("LOCAL CONNECTION MODES", 10, Color.rgb(255, 74, 91), true), margin(top = 20))
         root.addView(text(
-            "Bluetooth works only nearby, generally within the room or normal Bluetooth range. For control when the phone is away from home, use the separate internet remote mode. This TV receiver no longer opens a WebSocket connection.",
+            "Bluetooth works within normal Bluetooth range. Wi-Fi works when the phone and TV are on the same local network. The TV is always the receiver; the phone sends remote commands. This TV receiver uses persistent Bluetooth or TCP connections, not repeated WebSocket connections.",
             11, Color.rgb(118, 126, 141), false
         ), margin(top = 6))
     }
@@ -110,7 +114,8 @@ class MainActivity : Activity() {
     private fun enableBluetoothThenDiscoverable() {
         val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         if (adapter == null) {
-            statusText.text = "This TV does not expose a Bluetooth adapter"
+            startReceiverService()
+            statusText.text = "Bluetooth unavailable; Wi-Fi receiver is starting"
             return
         }
         if (!adapter.isEnabled) {
@@ -148,11 +153,11 @@ class MainActivity : Activity() {
         when (requestCode) {
             REQUEST_ENABLE_BLUETOOTH -> {
                 if (resultCode == RESULT_OK) makeDiscoverable()
-                else statusText.text = "Bluetooth must be enabled to receive remote commands"
+                else { startReceiverService(); statusText.text = "Bluetooth not enabled; Wi-Fi receiver is still running" }
             }
             REQUEST_DISCOVERABLE -> {
                 if (resultCode > 0) startReceiverService()
-                else statusText.text = "Discoverability was declined. Press Start Bluetooth Receiver to retry."
+                else { startReceiverService(); statusText.text = "Bluetooth discoverability declined; Wi-Fi receiver is still running" }
             }
         }
     }
