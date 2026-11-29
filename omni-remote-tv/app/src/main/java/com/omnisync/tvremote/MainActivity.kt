@@ -83,11 +83,11 @@ class MainActivity : Activity() {
 
         root.addView(text("HOW TO CONNECT", 10, Color.rgb(255, 74, 91), true), margin(top = 25))
         root.addView(text(
-            "1. Press Start Bluetooth Receiver and allow the Bluetooth permissions.\n" +
-            "2. Allow the TV to become discoverable for up to five minutes.\n" +
-            "3. On your Android phone, pair with this TV in Bluetooth Settings.\n" +
-            "4. Open the OmniRemote Phone app and connect to the paired TV.\n" +
-            "5. Keep this receiver running. The Bluetooth link stays open while the remote is in use.",
+            "1. Press Start Receivers. The TV listens on Bluetooth and Wi-Fi together.\n" +
+            "2. Bluetooth: allow discoverability, pair once in Android Bluetooth Settings, then select Bluetooth in OmniRemote Phone.\n" +
+            "3. Wi-Fi: connect both devices to the same router, select Wi-Fi in OmniRemote Phone, choose this TV, and enter the pairing code shown above once.\n" +
+            "4. Change Bluetooth / Wi-Fi mode directly in the phone app.\n" +
+            "5. Keep this TV receiver running while using the remote.",
             12, Color.rgb(157, 164, 177), false
         ), margin(top = 8))
 
@@ -143,8 +143,8 @@ class MainActivity : Activity() {
     private fun startReceiverService() {
         val intent = Intent(this, BluetoothReceiverService::class.java)
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
-        statusText.text = "Bluetooth receiver starting…"
-        startButton.text = "RENEW BLUETOOTH DISCOVERABILITY"
+        statusText.text = "Bluetooth + Wi-Fi receivers starting…"
+        startButton.text = "RESTART BLUETOOTH + WI-FI RECEIVERS"
     }
 
     @Suppress("DEPRECATION")
