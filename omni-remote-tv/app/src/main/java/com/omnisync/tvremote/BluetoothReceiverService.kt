@@ -40,6 +40,7 @@ class BluetoothReceiverService : Service() {
     @Volatile private var serverSocket: BluetoothServerSocket? = null
     @Volatile private var activeSocket: BluetoothSocket? = null
     private var acceptThread: Thread? = null
+    private var wifiReceiver: WifiReceiverServer? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -153,7 +154,7 @@ class BluetoothReceiverService : Service() {
     }
 
     private fun startAsForeground() {
-        val notification = buildNotification("Waiting for a Bluetooth phone")
+        val notification = buildNotification("Bluetooth + Wi-Fi receivers starting")
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         } else {
@@ -193,6 +194,8 @@ class BluetoothReceiverService : Service() {
 
     override fun onDestroy() {
         running.set(false)
+        wifiReceiver?.stop()
+        wifiReceiver = null
         try { activeSocket?.close() } catch (_: Exception) {}
         try { serverSocket?.close() } catch (_: Exception) {}
         acceptThread?.interrupt()
