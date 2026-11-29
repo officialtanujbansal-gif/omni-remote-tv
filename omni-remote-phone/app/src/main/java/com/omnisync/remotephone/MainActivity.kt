@@ -12,13 +12,20 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -27,32 +34,61 @@ import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.security.SecureRandom
 import java.util.UUID
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : Activity() {
     companion object {
         private val SERVICE_UUID: UUID = UUID.fromString("6f6d6e69-7265-6d6f-7465-74762d303031")
+        private const val WIFI_SERVICE_TYPE = "_omniremote._tcp."
+        private const val WIFI_PORT = 39871
         private const val REQUEST_CONNECT_PERMISSION = 301
         private const val REQUEST_ENABLE_BLUETOOTH = 302
     }
 
+    private enum class Mode { BLUETOOTH, WIFI }
+
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioExecutor = Executors.newSingleThreadExecutor()
     private val reading = AtomicBoolean(false)
-    @Volatile private var socket: BluetoothSocket? = null
-    @Volatile private var writer: BufferedWriter? = null
+    private val wifiTargets = linkedMapOf<String, WifiTarget>()
+    @Volatile private var bluetoothSocket: BluetoothSocket? = null
+    @Volatile private var wifiSocket: Socket? = null
+    @Volatile private var activeWriter: BufferedWriter? = null
+    @Volatile private var activeReader: BufferedReader? = null
+    @Volatile private var activeMode: Mode? = null
+    @Volatile private var isDiscovering = false
+
     private lateinit var statusText: TextView
     private lateinit var pairedList: LinearLayout
+    private lateinit var wifiList: LinearLayout
+    private lateinit var wifiPanel: LinearLayout
+    private lateinit var bluetoothPanel: LinearLayout
     private lateinit var remotePanel: LinearLayout
     private lateinit var connectButton: Button
-    private var selectedDevice: BluetoothDevice? = null
+    private lateinit var bluetoothModeButton: Button
+    private lateinit var wifiModeButton: Button
+    private lateinit var pairingCodeInput: EditText
+    private lateinit var manualIpInput: EditText
+
+    private var nsdManager: NsdManager? = null
+    private var discoveryListener: NsdManager.DiscoveryListener? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
+    private var mode = Mode.BLUETOOTH
+
+    private data class WifiTarget(val name: String, val host: String, val port: Int)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = Color.rgb(8, 9, 13)
         window.navigationBarColor = Color.rgb(8, 9, 13)
         buildScreen()
-        requestBluetoothPermissionThenRefresh()
+        val savedMode = getPreferences(Context.MODE_PRIVATE).getString("connection_mode", "BLUETOOTH")
+        selectMode(if (savedMode == "WIFI") Mode.WIFI else Mode.BLUETOOTH)
     }
 
     private fun buildScreen() {
@@ -66,44 +102,137 @@ class MainActivity : Activity() {
 
         root.addView(text("OMNISYNC SYSTEMS", 9, Color.rgb(255, 74, 91), true))
         root.addView(text("OMNI REMOTE", 23, Color.WHITE, true), margin(top = 4))
-        root.addView(text("BLUETOOTH PHONE CONTROLLER", 9, Color.rgb(142, 149, 164), true), margin(top = 3))
+        root.addView(text("PHONE SENDER  /  TV RECEIVER", 9, Color.rgb(142, 149, 164), true), margin(top = 3))
 
-        statusText = text("Checking Bluetooth…", 12, Color.rgb(98, 222, 165), true)
+        statusText = text("Choose how to connect to your TV", 12, Color.rgb(98, 222, 165), true)
         root.addView(statusText, margin(top = 13))
 
+        val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        bluetoothModeButton = button("BLUETOOTH", true)
+        wifiModeButton = button("WI-FI SYNC", false)
+        modeRow.addView(bluetoothModeButton, LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(0, 0, dp(5), 0) })
+        modeRow.addView(wifiModeButton, LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(5), 0, 0, 0) })
+        root.addView(modeRow, margin(top = 10))
+        bluetoothModeButton.setOnClickListener { selectMode(Mode.BLUETOOTH) }
+        wifiModeButton.setOnClickListener { selectMode(Mode.WIFI) }
+
+        bluetoothPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val pairButton = button("PAIR TV IN BLUETOOTH SETTINGS", false)
         pairButton.setOnClickListener {
-            if (!hasConnectPermission()) {
-                requestBluetoothPermissionThenRefresh()
-            } else {
+            if (!hasConnectPermission()) requestBluetoothPermissionThenRefresh()
+            else {
                 @Suppress("DEPRECATION")
                 startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
             }
         }
-        root.addView(pairButton, margin(top = 10))
-
-        root.addView(text("PAIRED DEVICES", 9, Color.rgb(142, 149, 164), true), margin(top = 15))
+        bluetoothPanel.addView(pairButton, margin(top = 10))
+        bluetoothPanel.addView(text("PAIRED TVs", 9, Color.rgb(142, 149, 164), true), margin(top = 15))
         pairedList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(pairedList, margin(top = 6))
+        bluetoothPanel.addView(pairedList, margin(top = 6))
+        root.addView(bluetoothPanel, margin(top = 4))
 
-        connectButton = button("DISCONNECT", true)
-        connectButton.visibility = android.view.View.GONE
-        connectButton.setOnClickListener { disconnect("Disconnected by user") }
-        root.addView(connectButton, margin(top = 8))
+        wifiPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        wifiPanel.addView(text("WI-FI SYNC · SAME NETWORK", 9, Color.rgb(142, 149, 164), true), margin(top = 12))
+        wifiPanel.addView(text("Connect the phone and TV to the same router. Select a discovered TV or enter its local IP address.", 10, Color.rgb(137, 145, 161), false), margin(top = 5))
+        val pairCodeLabel = text("TV PAIRING CODE · FIRST CONNECTION ONLY", 9, Color.rgb(255, 198, 105), true)
+        wifiPanel.addView(pairCodeLabel, margin(top = 13))
+        pairingCodeInput = EditText(this).apply {
+            setSingleLine(true)
+            textSize = 17f
+            letterSpacing = 0.28f
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(105, 113, 128))
+            hint = "Enter 6-digit code shown on TV"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(Color.rgb(17, 19, 26), Color.rgb(65, 70, 85), 10)
+        }
+        wifiPanel.addView(pairingCodeInput, margin(top = 7))
+
+        val wifiScanRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val scanButton = button("FIND TVs ON WI-FI", true)
+        scanButton.setOnClickListener { startWifiDiscovery(true) }
+        wifiScanRow.addView(scanButton, LinearLayout.LayoutParams(0, dp(45), 1f))
+        wifiPanel.addView(wifiScanRow, margin(top = 9))
+        wifiList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        wifiPanel.addView(wifiList, margin(top = 7))
+
+        wifiPanel.addView(text("OR CONNECT BY IP ADDRESS", 9, Color.rgb(142, 149, 164), true), margin(top = 15))
+        val manualRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        manualIpInput = EditText(this).apply {
+            setSingleLine(true)
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(105, 113, 128))
+            hint = "TV IP e.g. 192.168.1.40"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            setPadding(dp(11), dp(8), dp(11), dp(8))
+            background = rounded(Color.rgb(17, 19, 26), Color.rgb(65, 70, 85), 10)
+        }
+        val manualButton = button("CONNECT", true)
+        manualButton.setOnClickListener {
+            val host = manualIpInput.text.toString().trim()
+            if (host.isBlank()) statusText.text = "Enter the TV's local IP address"
+            else connectWifi(host, WIFI_PORT, "TV at $host")
+        }
+        manualRow.addView(manualIpInput, LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(0, 0, dp(7), 0) })
+        manualRow.addView(manualButton, LinearLayout.LayoutParams(dp(100), dp(46)))
+        wifiPanel.addView(manualRow, margin(top = 7))
+        root.addView(wifiPanel, margin(top = 4))
+
+        connectButton = button("DISCONNECT", false)
+        connectButton.visibility = View.GONE
+        connectButton.setOnClickListener { disconnectTransport("Disconnected by user") }
+        root.addView(connectButton, margin(top = 10))
 
         remotePanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(Color.rgb(17, 19, 26), Color.rgb(48, 52, 64), 14)
             setPadding(dp(12), dp(13), dp(12), dp(14))
-            visibility = android.view.View.GONE
+            visibility = View.GONE
         }
         root.addView(remotePanel, margin(top = 16))
         buildRemote(remotePanel)
 
         root.addView(text(
-            "The Bluetooth connection stays open while this screen is in use. This mode is for nearby control; it does not need internet or a WebSocket server.",
+            "TV is always the receiver. The phone is the sender. Choose Bluetooth for nearby control or Wi-Fi Sync when both devices are on the same local network.",
             10, Color.rgb(105, 113, 128), false
         ), margin(top = 16))
+    }
+
+    private fun selectMode(newMode: Mode) {
+        if (mode == newMode && (::bluetoothPanel.isInitialized)) {
+            if (newMode == Mode.BLUETOOTH) refreshPairedDevices()
+            else if (!isDiscovering) startWifiDiscovery(false)
+            return
+        }
+        disconnectTransport("Switching connection mode…")
+        stopWifiDiscovery()
+        mode = newMode
+        getPreferences(Context.MODE_PRIVATE).edit().putString("connection_mode", newMode.name).apply()
+        val bluetoothSelected = newMode == Mode.BLUETOOTH
+        bluetoothPanel.visibility = if (bluetoothSelected) View.VISIBLE else View.GONE
+        wifiPanel.visibility = if (bluetoothSelected) View.GONE else View.VISIBLE
+        bluetoothModeButton.background = rounded(
+            if (bluetoothSelected) Color.rgb(174, 17, 39) else Color.rgb(30, 33, 43),
+            if (bluetoothSelected) Color.rgb(255, 73, 91) else Color.rgb(63, 69, 84), 10
+        )
+        wifiModeButton.background = rounded(
+            if (!bluetoothSelected) Color.rgb(174, 17, 39) else Color.rgb(30, 33, 43),
+            if (!bluetoothSelected) Color.rgb(255, 73, 91) else Color.rgb(63, 69, 84), 10
+        )
+        bluetoothModeButton.setTextColor(Color.WHITE)
+        wifiModeButton.setTextColor(Color.WHITE)
+        connectButton.visibility = View.GONE
+        remotePanel.visibility = View.GONE
+        if (bluetoothSelected) {
+            statusText.text = "Bluetooth mode · choose a paired TV"
+            requestBluetoothPermissionThenRefresh()
+        } else {
+            statusText.text = "Wi-Fi mode · searching for TVs on this network"
+            startWifiDiscovery(true)
+        }
     }
 
     private fun buildRemote(panel: LinearLayout) {
@@ -111,12 +240,9 @@ class MainActivity : Activity() {
         val dpad = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
         fun navRow(left: String?, center: String?, right: String?) {
             val row = LinearLayout(this).apply { gravity = Gravity.CENTER }
-            if (left != null) row.addView(navButton(left))
-            else row.addView(spacer())
-            if (center != null) row.addView(navButton(center))
-            else row.addView(spacer())
-            if (right != null) row.addView(navButton(right))
-            else row.addView(spacer())
+            if (left != null) row.addView(navButton(left)) else row.addView(spacer())
+            if (center != null) row.addView(navButton(center)) else row.addView(spacer())
+            if (right != null) row.addView(navButton(right)) else row.addView(spacer())
             dpad.addView(row)
         }
         navRow(null, "up", null)
@@ -150,10 +276,7 @@ class MainActivity : Activity() {
         button.layoutParams = LinearLayout.LayoutParams(dp(72), dp(58)).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) }
         button.setOnTouchListener { _, event ->
             when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    sendAction(action)
-                    true
-                }
+                MotionEvent.ACTION_DOWN -> { sendAction(action); true }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
                 else -> true
             }
@@ -177,9 +300,7 @@ class MainActivity : Activity() {
             "mute" -> "◖\nMUTE"
             else -> action.uppercase()
         }
-        val button = button(label, false, 10)
-        button.setOnClickListener { sendAction(action) }
-        return button
+        return button(label, false, 10).apply { setOnClickListener { sendAction(action) } }
     }
 
     private fun button(label: String, primary: Boolean, size: Int = 11): Button = Button(this).apply {
@@ -201,6 +322,23 @@ class MainActivity : Activity() {
         setColor(fill)
         cornerRadius = dp(radius).toFloat()
         setStroke(dp(1), stroke)
+    }
+
+    private fun remoteIdentity(): Pair<String, String> {
+        val prefs = getPreferences(Context.MODE_PRIVATE)
+        var id = prefs.getString("remote_id", null)
+        if (id.isNullOrBlank()) {
+            id = UUID.randomUUID().toString().replace("-", "")
+            prefs.edit().putString("remote_id", id).apply()
+        }
+        var token = prefs.getString("remote_token", null)
+        if (token.isNullOrBlank()) {
+            val bytes = ByteArray(32)
+            SecureRandom().nextBytes(bytes)
+            token = Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            prefs.edit().putString("remote_token", token).apply()
+        }
+        return Pair(id, token)
     }
 
     private fun requestBluetoothPermissionThenRefresh() {
@@ -226,9 +364,8 @@ class MainActivity : Activity() {
         }
         if (!bluetooth.isEnabled) {
             statusText.text = "Bluetooth is turned off"
-            val enable = Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
             @Suppress("DEPRECATION")
-            startActivityForResult(enable, REQUEST_ENABLE_BLUETOOTH)
+            startActivityForResult(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), REQUEST_ENABLE_BLUETOOTH)
             return
         }
 
@@ -237,123 +374,286 @@ class MainActivity : Activity() {
         catch (_: SecurityException) { emptyList() }
 
         if (devices.isEmpty()) {
-            statusText.text = "No paired Bluetooth devices. Pair the TV first."
-            pairedList.addView(text("Pair your TV using the button above. The TV should be made discoverable from its OmniRemote app.", 11, Color.rgb(143, 151, 166), false))
+            statusText.text = "No paired TVs. Pair the TV in Bluetooth Settings first."
+            pairedList.addView(text("Start the receiver on the TV, make it discoverable, then pair with it in Android Bluetooth Settings.", 11, Color.rgb(143, 151, 166), false))
             return
         }
-
-        statusText.text = if (socket?.isConnected == true) "Bluetooth connected" else "Choose your paired TV"
+        if (activeWriter == null) statusText.text = "Bluetooth mode · choose your paired TV"
         devices.forEach { device ->
             val label = try { device.name ?: "Bluetooth device" } catch (_: SecurityException) { "Bluetooth device" }
             val item = button("$label  ·  CONNECT", false, 11)
             item.gravity = Gravity.CENTER_VERTICAL
-            item.setOnClickListener { selectedDevice = device; connectTo(device) }
+            item.setOnClickListener { connectBluetooth(device) }
             pairedList.addView(item, margin(top = 5))
         }
     }
 
-    private fun connectTo(device: BluetoothDevice) {
+    private fun connectBluetooth(device: BluetoothDevice) {
         if (!hasConnectPermission()) {
             requestBluetoothPermissionThenRefresh()
             return
         }
-        disconnectSocketOnly()
+        disconnectTransport("Connecting over Bluetooth…")
+        stopWifiDiscovery()
         statusText.text = "Connecting to TV over Bluetooth…"
-        Thread({
+        ioExecutor.execute {
             try {
                 val candidate = device.createRfcommSocketToServiceRecord(SERVICE_UUID)
                 candidate.connect()
-                socket = candidate
-                writer = BufferedWriter(OutputStreamWriter(candidate.outputStream, Charsets.UTF_8))
-                reading.set(true)
-                mainHandler.post {
-                    val name = try { device.name ?: "TV" } catch (_: SecurityException) { "TV" }
-                    statusText.text = "Connected to $name  ·  LOCAL BLUETOOTH"
-                    remotePanel.visibility = android.view.View.VISIBLE
-                    connectButton.visibility = android.view.View.VISIBLE
-                    pairedList.visibility = android.view.View.GONE
-                }
-                readResponses(candidate)
+                val reader = BufferedReader(InputStreamReader(candidate.inputStream, Charsets.UTF_8))
+                val writer = BufferedWriter(OutputStreamWriter(candidate.outputStream, Charsets.UTF_8))
+                bluetoothSocket = candidate
+                onConnected(Mode.BLUETOOTH, reader, writer, candidate, null, device.name ?: "TV")
             } catch (error: Exception) {
-                disconnectSocketOnly()
                 mainHandler.post {
-                    statusText.text = "Connection failed. Pair with the TV in Bluetooth Settings and retry."
-                    remotePanel.visibility = android.view.View.GONE
-                    pairedList.visibility = android.view.View.VISIBLE
+                    statusText.text = "Bluetooth connection failed: ${error.message ?: "pairing failed"}. Check TV receiver and pairing."
+                    bluetoothPanel.visibility = View.VISIBLE
                 }
             }
-        }, "OmniRemote-Bluetooth-Connect").start()
+        }
     }
 
-    private fun readResponses(candidate: BluetoothSocket) {
+    private fun startWifiDiscovery(showStatus: Boolean) {
+        if (mode != Mode.WIFI || isDiscovering) return
+        stopWifiDiscovery()
+        wifiTargets.clear()
+        wifiList.removeAllViews()
+        if (showStatus) statusText.text = "Searching this Wi-Fi network for OmniRemote TVs…"
+
         try {
-            val reader = BufferedReader(InputStreamReader(candidate.inputStream, Charsets.UTF_8))
-            while (reading.get() && candidate.isConnected) {
-                val line = reader.readLine() ?: break
-                val response = try { JSONObject(line) } catch (_: Exception) { continue }
-                if (response.optString("type") == "command_result" && !response.optBoolean("success")) {
-                    val reason = response.optString("reason")
+            val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            if (multicastLock == null) {
+                multicastLock = wifiManager.createMulticastLock("OmniRemote-Nsd").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            } else if (multicastLock?.isHeld == false) {
+                multicastLock?.acquire()
+            }
+            val manager = getSystemService(Context.NSD_SERVICE) as NsdManager
+            nsdManager = manager
+            val listener = object : NsdManager.DiscoveryListener {
+                override fun onDiscoveryStarted(serviceType: String) {
+                    isDiscovering = true
+                }
+                override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                    if (!serviceInfo.serviceType.contains("_omniremote._tcp")) return
+                    try {
+                        manager.resolveService(serviceInfo, object : NsdManager.ResolveListener {
+                            override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                                mainHandler.post { statusText.text = "Could not resolve TV. Try manual IP." }
+                            }
+                            override fun onServiceResolved(resolved: NsdServiceInfo) {
+                                val host = resolved.host?.hostAddress ?: return
+                                val target = WifiTarget(resolved.serviceName, host, resolved.port)
+                                mainHandler.post { addWifiTarget(target) }
+                            }
+                        })
+                    } catch (_: Exception) {
+                    }
+                }
+                override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+                    mainHandler.post { removeWifiTarget(serviceInfo.serviceName) }
+                }
+                override fun onDiscoveryStopped(serviceType: String) {
+                    isDiscovering = false
+                }
+                override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                    isDiscovering = false
+                    try { manager.stopServiceDiscovery(this) } catch (_: Exception) {}
+                    mainHandler.post { statusText.text = "Wi-Fi discovery failed ($errorCode). Enter TV IP manually." }
+                }
+                override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
+                    try { manager.stopServiceDiscovery(this) } catch (_: Exception) {}
+                    isDiscovering = false
+                }
+            }
+            discoveryListener = listener
+            manager.discoverServices(WIFI_SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
+        } catch (error: Exception) {
+            statusText.text = "Wi-Fi discovery unavailable: ${error.message ?: "permission or network issue"}. Use manual IP."
+        }
+    }
+
+    private fun addWifiTarget(target: WifiTarget) {
+        if (wifiTargets.containsKey(target.name)) return
+        wifiTargets[target.name] = target
+        val item = button("${target.name}  ·  CONNECT", false, 11)
+        item.gravity = Gravity.CENTER_VERTICAL
+        item.setOnClickListener { connectWifi(target.host, target.port, target.name) }
+        wifiList.addView(item, margin(top = 5))
+        statusText.text = "Found ${wifiTargets.size} OmniRemote TV device(s)"
+    }
+
+    private fun removeWifiTarget(name: String) {
+        wifiTargets.remove(name)
+        wifiList.removeAllViews()
+        wifiTargets.values.forEach { target ->
+            val item = button("${target.name}  ·  CONNECT", false, 11)
+            item.gravity = Gravity.CENTER_VERTICAL
+            item.setOnClickListener { connectWifi(target.host, target.port, target.name) }
+            wifiList.addView(item, margin(top = 5))
+        }
+    }
+
+    private fun connectWifi(host: String, port: Int, displayName: String) {
+        disconnectTransport("Connecting over Wi-Fi…")
+        stopWifiDiscovery()
+        statusText.text = "Connecting to $displayName at $host:$port…"
+        ioExecutor.execute {
+            var candidate: Socket? = null
+            try {
+                candidate = Socket()
+                candidate.tcpNoDelay = true
+                candidate.keepAlive = true
+                candidate.connect(InetSocketAddress(host, port), 7000)
+                candidate.soTimeout = 10000
+                val reader = BufferedReader(InputStreamReader(candidate.getInputStream(), Charsets.UTF_8))
+                val writer = BufferedWriter(OutputStreamWriter(candidate.getOutputStream(), Charsets.UTF_8))
+                val identity = remoteIdentity()
+                val pairKey = "wifi_paired_" + displayName.hashCode()
+                val alreadyPaired = getPreferences(Context.MODE_PRIVATE).getBoolean(pairKey, false)
+                val code = if (alreadyPaired) "" else pairingCodeInput.text.toString().trim()
+                if (!alreadyPaired && code.length != 6) throw IllegalStateException("Enter the six-digit Wi-Fi pairing code displayed on the TV.")
+                val hello = JSONObject()
+                    .put("type", "wifi_hello")
+                    .put("remoteId", identity.first)
+                    .put("remoteToken", identity.second)
+                    .put("pairingCode", code)
+                    .put("phoneName", Build.MANUFACTURER + " " + Build.MODEL)
+                writer.write(hello.toString())
+                writer.newLine()
+                writer.flush()
+                val responseLine = reader.readLine() ?: throw IllegalStateException("TV closed the Wi-Fi connection.")
+                val response = JSONObject(responseLine)
+                if (response.optString("type") != "connected") {
+                    throw IllegalStateException(response.optString("message", "Wi-Fi pairing failed. Check the code shown on TV."))
+                }
+                candidate.soTimeout = 0
+                wifiSocket = candidate
+                getPreferences(Context.MODE_PRIVATE).edit().putBoolean(pairKey, true).apply()
+                mainHandler.post { pairingCodeInput.text.clear() }
+                onConnected(Mode.WIFI, reader, writer, null, candidate, displayName)
+            } catch (error: Exception) {
+                try { candidate?.close() } catch (_: Exception) {}
+                mainHandler.post {
+                    statusText.text = error.message ?: "Wi-Fi connection failed. Check both devices are on the same network."
+                    wifiPanel.visibility = View.VISIBLE
+                    if (mode == Mode.WIFI) startWifiDiscovery(false)
+                }
+            }
+        }
+    }
+
+    private fun onConnected(
+        transport: Mode,
+        reader: BufferedReader,
+        writer: BufferedWriter,
+        bt: BluetoothSocket?,
+        wifi: Socket?,
+        deviceName: String
+    ) {
+        activeWriter = writer
+        activeReader = reader
+        activeMode = transport
+        reading.set(true)
+        mainHandler.post {
+            statusText.text = "CONNECTED · $deviceName · ${transport.name}"
+            remotePanel.visibility = View.VISIBLE
+            connectButton.visibility = View.VISIBLE
+            bluetoothPanel.visibility = View.GONE
+            wifiPanel.visibility = View.GONE
+        }
+        Thread({
+            try {
+                while (reading.get()) {
+                    val line = reader.readLine() ?: break
+                    val response = try { JSONObject(line) } catch (_: Exception) { continue }
+                    if (response.optString("type") == "command_result" && !response.optBoolean("success")) {
+                        val reason = response.optString("reason")
+                        mainHandler.post { showCommandError(reason) }
+                    } else if (response.optString("type") == "error") {
+                        mainHandler.post { statusText.text = response.optString("message", "TV receiver error") }
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                if (reading.compareAndSet(true, false)) {
+                    if (activeWriter === writer) activeWriter = null
+                    try { bt?.close() } catch (_: Exception) {}
+                    try { wifi?.close() } catch (_: Exception) {}
                     mainHandler.post {
-                        statusText.text = when (reason) {
-                            "dpad_requires_android_13" -> "This TV OS does not expose D-pad actions to this receiver"
-                            "accessibility_service_disabled" -> "Enable OmniRemote TV under Accessibility on the TV"
-                            else -> "TV rejected the command: $reason"
+                        remotePanel.visibility = View.GONE
+                        connectButton.visibility = View.GONE
+                        statusText.text = "Connection lost. Select the TV to reconnect."
+                        if (mode == Mode.BLUETOOTH) {
+                            bluetoothPanel.visibility = View.VISIBLE
+                            refreshPairedDevices()
+                        } else {
+                            wifiPanel.visibility = View.VISIBLE
+                            startWifiDiscovery(false)
                         }
                     }
                 }
             }
-        } catch (_: Exception) {
-        } finally {
-            if (socket === candidate) {
-                disconnectSocketOnly()
-                mainHandler.post {
-                    statusText.text = "Bluetooth connection closed. Select the TV to reconnect."
-                    remotePanel.visibility = android.view.View.GONE
-                    connectButton.visibility = android.view.View.GONE
-                    pairedList.visibility = android.view.View.VISIBLE
-                }
-            }
+        }, "OmniRemote-Response-Reader").apply { isDaemon = true; start() }
+    }
+
+    private fun showCommandError(reason: String) {
+        statusText.text = when (reason) {
+            "dpad_requires_android_13" -> "This TV OS does not expose D-pad actions to this receiver"
+            "accessibility_service_disabled" -> "Enable OmniRemote TV under Accessibility on the TV"
+            else -> "TV rejected command: $reason"
         }
     }
 
     private fun sendAction(action: String) {
-        val currentWriter = writer
-        if (socket?.isConnected != true || currentWriter == null) {
+        val writer = activeWriter
+        if (writer == null || !reading.get()) {
             statusText.text = "Connect to the TV first"
             return
         }
-        Thread({
+        ioExecutor.execute {
             try {
-                synchronized(currentWriter) {
-                    currentWriter.write(JSONObject()
+                synchronized(writer) {
+                    writer.write(JSONObject()
                         .put("type", "control")
-                        .put("id", java.util.UUID.randomUUID().toString())
+                        .put("id", UUID.randomUUID().toString())
                         .put("action", action)
                         .toString())
-                    currentWriter.newLine()
-                    currentWriter.flush()
+                    writer.newLine()
+                    writer.flush()
                 }
             } catch (_: Exception) {
-                mainHandler.post { statusText.text = "Bluetooth connection lost. Reconnect to the TV." }
+                mainHandler.post { statusText.text = "Connection lost while sending command" }
             }
-        }, "OmniRemote-Bluetooth-Send").start()
+        }
     }
 
-    private fun disconnect(message: String) {
-        disconnectSocketOnly()
-        statusText.text = message
-        connectButton.visibility = android.view.View.GONE
-        remotePanel.visibility = android.view.View.GONE
-        pairedList.visibility = android.view.View.VISIBLE
-        refreshPairedDevices()
-    }
-
-    private fun disconnectSocketOnly() {
+    private fun disconnectTransport(message: String) {
         reading.set(false)
-        try { writer?.close() } catch (_: Exception) {}
-        writer = null
-        try { socket?.close() } catch (_: Exception) {}
-        socket = null
+        activeWriter = null
+        activeReader = null
+        activeMode = null
+        try { bluetoothSocket?.close() } catch (_: Exception) {}
+        bluetoothSocket = null
+        try { wifiSocket?.close() } catch (_: Exception) {}
+        wifiSocket = null
+        if (::statusText.isInitialized && message.isNotBlank()) statusText.text = message
+        if (::remotePanel.isInitialized) remotePanel.visibility = View.GONE
+        if (::connectButton.isInitialized) connectButton.visibility = View.GONE
+    }
+
+    private fun stopWifiDiscovery() {
+        val manager = nsdManager
+        val listener = discoveryListener
+        if (manager != null && listener != null && isDiscovering) {
+            try { manager.stopServiceDiscovery(listener) } catch (_: Exception) {}
+        }
+        discoveryListener = null
+        isDiscovering = false
+        try { multicastLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+        multicastLock = null
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -372,11 +672,18 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (::statusText.isInitialized && hasConnectPermission()) refreshPairedDevices()
+        if (!::statusText.isInitialized || activeWriter != null) return
+        if (mode == Mode.BLUETOOTH) {
+            if (hasConnectPermission()) refreshPairedDevices()
+        } else if (!isDiscovering) {
+            startWifiDiscovery(false)
+        }
     }
 
     override fun onDestroy() {
-        disconnectSocketOnly()
+        disconnectTransport("")
+        stopWifiDiscovery()
+        ioExecutor.shutdownNow()
         super.onDestroy()
     }
 
