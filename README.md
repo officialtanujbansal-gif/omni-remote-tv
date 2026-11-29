@@ -1,75 +1,65 @@
 # OmniRemote TV
 
-OmniRemote TV is a direct phone-to-TV remote for Android TV / Google TV and compatible Fire TV devices.
+OmniRemote TV is a phone remote for Android TV, Google TV and compatible Fire TV devices. The TV is the **receiver**; the Android phone is the **sender/controller**.
 
 ## Download APKs
 
-Install the latest debug-signed APKs directly:
+- **[Download OmniRemote TV receiver APK](https://raw.githubusercontent.com/officialtanujbansal-gif/omni-remote-tv/apk-download-tv/OmniRemote-TV.apk)** — install on the TV / Fire TV.
+- **[Download OmniRemote Phone APK](https://raw.githubusercontent.com/officialtanujbansal-gif/omni-remote-tv/apk-download-phone/OmniRemote-Phone.apk)** — install on the Android phone.
 
-- **[Download OmniRemote TV receiver APK](https://raw.githubusercontent.com/officialtanujbansal-gif/omni-remote-tv/apk-download-tv/OmniRemote-TV.apk)** — install this on the Android TV / Google TV / compatible Fire TV.
-- **[Download OmniRemote Phone companion APK](https://raw.githubusercontent.com/officialtanujbansal-gif/omni-remote-tv/apk-download-phone/OmniRemote-Phone.apk)** — install this on the Android phone.
+The links are refreshed by the corresponding GitHub Actions workflows after successful builds. These are debug-signed APKs for sideload testing, not store releases.
 
-These stable raw-file links are updated by the corresponding GitHub Actions workflow whenever a new APK build succeeds. The APKs are debug-signed sideload builds, not Google Play / Amazon Appstore releases.
+## Two local connection modes
 
-## Local connection: Bluetooth Classic
+Both receiver transports are started by the TV app. The user changes the active mode in the phone app; the TV remains the receiver in both modes.
 
-The TV receiver and native Android phone companion use one persistent **Bluetooth Classic RFCOMM** connection. The TV hosts a secure Bluetooth server socket; the phone connects as the client. Button presses are sent over the already-open socket, not through a new connection for each command.
+### Bluetooth
 
-- `omni-remote-tv/`: Android TV / Fire TV receiver APK.
-- `omni-remote-phone/`: native Android phone remote APK.
-- `phone-remote/` and `cloud-relay/`: separate browser / cloud remote components kept for the internet-control option. They are not used by the Bluetooth TV receiver.
+- Uses one persistent Bluetooth Classic RFCOMM connection.
+- Pair the phone and TV once in Android Bluetooth Settings.
+- On the phone, select **Bluetooth** and tap the paired TV.
+- Commands use the already-open socket; no repeated connect-per-button behavior.
 
-The RFCOMM socket is created with Android's secure Bluetooth service-record API. Bluetooth system pairing is required first; Android authenticates and encrypts the link after the user confirms pairing. This uses the standard Android Bluetooth server/client pattern: [Android Bluetooth connection guide](https://developer.android.com/develop/connectivity/bluetooth/connect-bluetooth-devices).
+### Wi-Fi Sync
 
-## What works in this Bluetooth beta
+- Uses one persistent local TCP connection; it does not use WebSockets.
+- Connect the phone and TV to the same Wi-Fi router / local network.
+- On the phone, select **Wi-Fi Sync**, find the TV, and connect.
+- First-time Wi-Fi pairing requires the six-digit code shown on the TV screen. The phone then stores a per-phone token so later connections do not require the code again.
+- If discovery does not list the TV, enter its local IP address manually. The receiver listens on TCP port `39871`.
 
-- Persistent Bluetooth link from one paired Android phone to one TV.
-- D-pad up/down/left/right and Select, subject to Android OS input capability.
-- Back, Home, Volume +/−, Mute and Power Menu, subject to TV firmware.
-- TV-side receiver foreground service keeps the RFCOMM listener available while the TV app is running.
-- Phone shows paired Bluetooth devices and reconnects manually to the selected TV.
+### Change mode
 
-### Platform limitations
+Open **OmniRemote Phone** and switch between **Bluetooth** and **Wi-Fi Sync** at the top of the app. Changing mode closes the old connection and displays the devices for the selected transport.
 
-- Full system D-pad actions through Android's AccessibilityService global actions require Android API 33 / Android 13 or newer. Older Fire OS models connect over Bluetooth but may reject those directional commands; a separate legacy input adapter would be needed.
-- Bluetooth requires the phone to be physically near the TV, within normal Bluetooth range. It does **not** provide control from another city or another network.
-- Away-from-home control is a separate internet mode. It needs an always-online TV-side relay connection or a VPN/network tunnel. The Bluetooth-only TV APK does not open WebSockets and does not currently expose internet control.
-- TV hardware/firmware must support acting as a Bluetooth Classic RFCOMM server. Android APIs provide the server/client mechanism, but vendor builds can restrict or omit some Bluetooth capabilities. Test on the exact TV / Fire Stick model.
-- Discoverability is requested for up to five minutes to allow first-time system pairing. Once paired, a bonded phone can reconnect without repeated discovery. The receiver socket stays open while the TV service remains active.
-- Power Menu opens the system power dialog. It cannot reliably wake a TV that is fully powered off.
-- iPhone and the browser PWA are not Bluetooth Classic clients. Use the native Android phone APK for this Bluetooth version.
+## Controls
+
+The phone remote sends D-pad directions, Select, Back, Home, Volume Up/Down, Mute and Power Menu. D-pad support is dependent on the TV operating-system version and firmware. The TV's **Enable Remote Input** button opens Accessibility settings; enable OmniRemote TV input for the supported system actions.
+
+## Important compatibility limits
+
+- Bluetooth requires the phone to be within normal Bluetooth range.
+- Wi-Fi Sync requires both devices to be on the same local network. It does not work across different routers or from another city.
+- The current Android projects target API 35. Android 17's local-network permission enforcement applies to apps targeting API 37 or higher; when raising the target SDK to 37, add and request `ACCESS_LOCAL_NETWORK` before local Wi-Fi discovery / TCP connections. See the [Android local network permission guide](https://developer.android.com/privacy-and-security/local-network-permission).
+- Full system-wide D-pad actions through AccessibilityService require Android API 33 / Android 13 or newer. Older Fire OS builds may connect but may not support directional control through this implementation.
+- Some TV / Fire TV firmware may restrict hosting incoming RFCOMM or local TCP servers. CI compilation cannot prove the vendor permits those services; test on the exact TV model.
+- Power Menu opens the system power dialog. It does not guarantee waking a fully powered-off TV.
+- The Android phone companion is required for Bluetooth Classic. The browser remote is not the Bluetooth client.
 
 ## Install and pair
 
-### 1. Install the TV receiver
-
-Download the [OmniRemote TV APK](https://raw.githubusercontent.com/officialtanujbansal-gif/omni-remote-tv/apk-download-tv/OmniRemote-TV.apk), then sideload it onto the TV.
-
-For Fire TV, enable Developer Options / ADB Debugging and install from a computer on the same LAN:
-
-```bash
-adb install -r OmniRemote-TV.apk
-```
-
-### 2. Install the Android phone companion
-
-Download the [OmniRemote Phone APK](https://raw.githubusercontent.com/officialtanujbansal-gif/omni-remote-tv/apk-download-phone/OmniRemote-Phone.apk) and install it on an Android phone.
-
-### 3. Pair once in Bluetooth Settings
-
-1. Open OmniRemote TV.
-2. Press **Start Bluetooth Receiver** and grant the requested Nearby devices / Bluetooth permissions.
-3. Approve the system request to make the TV discoverable.
-4. Open Bluetooth settings on the phone. Find the TV and complete normal Android Bluetooth pairing.
-5. Open OmniRemote Phone and grant Nearby devices permission.
-6. Select the paired TV from the device list.
-7. Keep the TV receiver service running. The phone maintains one Bluetooth connection while the remote is being used.
-
-The TV may only remain discoverable for five minutes, but that applies to finding/pairing a new phone. It is not a five-minute limit on an already bonded phone's connection.
+1. Install the TV APK on the television.
+2. Open OmniRemote TV and press **Start Bluetooth + Wi-Fi Receivers**.
+3. For Bluetooth, allow Bluetooth permissions and discoverability, then pair the TV once in phone Bluetooth Settings.
+4. For Wi-Fi, connect both devices to the same router.
+5. Install OmniRemote Phone and grant Nearby devices permission when requested.
+6. Choose Bluetooth or Wi-Fi Sync in the phone app. For first Wi-Fi pairing, enter the six-digit code displayed on the TV.
+7. Enable OmniRemote TV input under Accessibility settings on the TV if system navigation controls need it.
+8. Keep the TV receiver service running while using the remote.
 
 ## Build from source
 
-Requirements: JDK 17, Android SDK Platform 35, Gradle 8.10.2.
+Requirements: JDK 17, Android SDK Platform 35 and Gradle 8.10.2.
 
 TV receiver:
 
@@ -85,34 +75,18 @@ cd omni-remote-phone
 gradle --no-daemon :app:assembleDebug
 ```
 
-Output path for each project:
+Both output to `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions builds and uploads each APK as a workflow artifact and updates the stable download branch after a successful build.
 
-```
-app/build/outputs/apk/debug/app-debug.apk
-```
+## Wi-Fi protocol
 
-Both builds are debug-signed sideload artifacts, not store releases.
+The phone and TV use newline-delimited JSON over one TCP connection. The TV validates the first connection using a six-digit pairing code and persists the remote token hash. Later connections authenticate using that saved token. Only an allow-list of remote actions is accepted.
 
-## Bluetooth protocol
-
-The TV and phone use the same RFCOMM service UUID:
+Bluetooth uses the secure RFCOMM service UUID:
 
 ```
 6f6d6e69-7265-6d6f-7465-74762d303031
 ```
 
-Commands are newline-delimited JSON, for example:
+## Validation status
 
-```json
-{"type":"control","id":"unique-command-id","action":"left"}
-```
-
-The TV validates commands against an allow-list and returns a newline-delimited `command_result` message. The Bluetooth system handles device bonding and link encryption.
-
-## Optional internet remote
-
-The separate `phone-remote/` browser app and `cloud-relay/` service are retained for an internet-control edition. They require a deployed HTTPS/WSS relay and a TV-side internet agent. They are not needed by the Bluetooth mode described above. A Bluetooth link cannot carry commands when the phone is outside Bluetooth range.
-
-## Current validation
-
-The latest TV receiver APK and native phone companion APK both built successfully in GitHub Actions. The cloud relay integration test also passed. CI confirms compilation and automated relay tests; it does not replace physical pairing and command testing on the exact TV / Fire TV hardware. Vendor firmware may still restrict incoming Bluetooth RFCOMM connections or particular system actions.
+The TV and phone APK projects compile in GitHub Actions. The receiver has separate Bluetooth and Wi-Fi listeners, and the phone has a mode selector for both transports. Physical connection tests on actual Android TV / Fire TV hardware are still required, particularly because some vendor firmware may block incoming sockets or background services.
