@@ -87,6 +87,19 @@ Bluetooth uses the secure RFCOMM service UUID:
 6f6d6e69-7265-6d6f-7465-74762d303031
 ```
 
+## Cloud relay backend for a new web front end
+
+The repository also contains a cloud WebSocket relay in `cloud-relay/`. This is the backend contract intended for a Google AI Studio-generated phone/controller front end.
+
+- WebSocket endpoint: `wss://YOUR_BACKEND_HOST/ws`
+- Health check: `https://YOUR_BACKEND_HOST/healthz`
+- Protocol and JSON message contract: [cloud-relay/PROTOCOL.md](cloud-relay/PROTOCOL.md)
+- Pairing is approved on the TV, not silently on the phone.
+- The relay authenticates both roles, forwards only allow-listed commands, routes acknowledgements to the requesting phone, and returns a timeout error if the TV does not acknowledge a command.
+- Configure `OR_ALLOWED_ORIGINS` to the exact deployed front-end origin(s), and keep `OR_DATA_DIR` on persistent storage.
+
+**Important integration gap:** the current Android TV and phone APKs still use their direct Bluetooth / local TCP implementation. The Android TV APK has not yet been connected to the cloud relay. A web front end can authenticate with this backend, but it cannot control the TV until the TV app implements the `tv_hello`, `pair_request`, `control`, and `command_result` WebSocket messages described in the protocol document.
+
 ## Validation status
 
 The TV and phone APK projects compile in GitHub Actions. The receiver has separate Bluetooth and Wi-Fi listeners, and the phone has a mode selector for both transports. Physical connection tests on actual Android TV / Fire TV hardware are still required, particularly because some vendor firmware may block incoming sockets or background services.
