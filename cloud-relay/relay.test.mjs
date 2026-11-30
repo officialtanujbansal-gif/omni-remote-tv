@@ -132,16 +132,33 @@ test("TV registration, phone approval, command forwarding and phone re-auth work
     }));
     const command = await forwarded;
     assert.equal(command.action, "left");
-    assert.equal(command.id, "command-1");
+    assert.equal(command.clientCommandId, "command-1");
+    assert.notEqual(command.id, "command-1");
 
     const result = phone.waitFor("command_result");
     tv.ws.send(JSON.stringify({
       type: "command_result",
-      id: "command-1",
+      id: command.id,
       action: "left",
       success: true
     }));
-    assert.equal((await result).success, true);
+    const commandResult = await result;
+    assert.equal(commandResult.id, "command-1");
+    assert.equal(commandResult.success, true);
+
+    const timedOut = phone.waitFor("command_result", 4000);
+    phone.ws.send(JSON.stringify({
+      type: "control",
+      deviceId,
+      id: "command-timeout",
+      action: "right"
+    }));
+    const unacknowledged = await tv.waitFor("control");
+    assert.equal(unacknowledged.clientCommandId, "command-timeout");
+    const timeoutResult = await timedOut;
+    assert.equal(timeoutResult.id, "command-timeout");
+    assert.equal(timeoutResult.success, false);
+    assert.equal(timeoutResult.reason, "command_timeout");
 
     const capabilities = phone.waitFor("tv_capabilities");
     tv.ws.send(JSON.stringify({
