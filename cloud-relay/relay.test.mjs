@@ -65,7 +65,7 @@ test("TV registration, phone approval, command forwarding and phone re-auth work
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "omni-relay-test-"));
   const child = spawn(process.execPath, [path.join(here, "server.mjs")], {
     cwd: here,
-    env: { ...process.env, PORT: String(port), OR_DATA_DIR: dataDir },
+    env: { ...process.env, PORT: String(port), OR_DATA_DIR: dataDir, OR_COMMAND_TIMEOUT_MS: "1200" },
     stdio: ["ignore", "pipe", "pipe"]
   });
   let stdout = "";
