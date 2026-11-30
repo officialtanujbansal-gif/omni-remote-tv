@@ -94,6 +94,7 @@ The repository also contains a cloud WebSocket relay in `cloud-relay/`. This is 
 - WebSocket endpoint: `wss://YOUR_BACKEND_HOST/ws`
 - Health check: `https://YOUR_BACKEND_HOST/healthz`
 - Protocol and JSON message contract: [cloud-relay/PROTOCOL.md](cloud-relay/PROTOCOL.md)
+- Copy-paste Google AI Studio front-end prompt: [cloud-relay/GOOGLE_AI_STUDIO_FRONTEND_PROMPT.md](cloud-relay/GOOGLE_AI_STUDIO_FRONTEND_PROMPT.md)
 - Pairing is approved on the TV, not silently on the phone.
 - The relay authenticates both roles, forwards only allow-listed commands, routes acknowledgements to the requesting phone, and returns a timeout error if the TV does not acknowledge a command.
 - Configure `OR_ALLOWED_ORIGINS` to the exact deployed front-end origin(s), and keep `OR_DATA_DIR` on persistent storage.
