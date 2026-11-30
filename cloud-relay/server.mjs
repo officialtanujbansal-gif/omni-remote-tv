@@ -8,7 +8,10 @@ import { WebSocketServer, WebSocket } from "ws";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PHONE_DIR = path.resolve(HERE, "../phone-remote");
 const PORT = Number(process.env.PORT || 8787);
-const COMMAND_TIMEOUT_MS = Math.max(1000, Math.min(15000, Number(process.env.OR_COMMAND_TIMEOUT_MS) || 5000));
+const requestedCommandTimeout = Number(process.env.OR_COMMAND_TIMEOUT_MS);
+const COMMAND_TIMEOUT_MS = Number.isFinite(requestedCommandTimeout) && requestedCommandTimeout > 0
+  ? Math.max(1000, Math.min(15000, requestedCommandTimeout))
+  : 5000;
 const DATA_DIR = path.resolve(process.env.OR_DATA_DIR || path.join(HERE, "data"));
 const DB_FILE = path.join(DATA_DIR, "devices.json");
 const PAIR_CODE_TTL_MS = 4 * 60 * 1000;
