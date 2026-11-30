@@ -8,6 +8,7 @@ import { WebSocketServer, WebSocket } from "ws";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PHONE_DIR = path.resolve(HERE, "../phone-remote");
 const PORT = Number(process.env.PORT || 8787);
+const COMMAND_TIMEOUT_MS = Math.max(1000, Math.min(15000, Number(process.env.OR_COMMAND_TIMEOUT_MS) || 5000));
 const DATA_DIR = path.resolve(process.env.OR_DATA_DIR || path.join(HERE, "data"));
 const DB_FILE = path.join(DATA_DIR, "devices.json");
 const PAIR_CODE_TTL_MS = 4 * 60 * 1000;
@@ -65,6 +66,7 @@ const tvConnections = new Map();
 const phoneConnections = new Map();
 const pairingCodes = new Map();
 const pendingPairs = new Map();
+const pendingCommands = new Map();
 const pairAttempts = new Map();
 
 function issuePairingCode(tvSession) {
@@ -180,12 +182,20 @@ function handlePhonePair(session, message) {
   const existing = device?.remotes?.[remoteId];
   if (existing && safeEqualHex(existing.tokenHash, hashToken(remoteToken))) {
     session.role = "phone";
+    clearTimeout(session.authTimer);
     session.deviceId = entry.deviceId;
     session.remoteId = remoteId;
     if (!phoneConnections.has(entry.deviceId)) phoneConnections.set(entry.deviceId, new Set());
     phoneConnections.get(entry.deviceId).add(session);
-    send(session.ws, { type: "paired", deviceId: entry.deviceId, deviceName: device.name, alreadyPaired: true });
-    send(session.ws, { type: "tv_status", online: true, deviceName: device.name });
+    send(session.ws, {
+      type: "paired",
+      deviceId: entry.deviceId,
+      deviceName: device.name,
+      platform: device.platform,
+      alreadyPaired: true
+    });
+    sendCapabilities(session, device);
+    send(session.ws, { type: "tv_status", online: tvConnections.has(entry.deviceId), deviceName: device.name });
     return;
   }
 
@@ -304,16 +314,47 @@ function handlePhoneUnpair(session) {
 function handleControl(session, message) {
   if (session.role !== "phone" || !session.deviceId || message.deviceId !== session.deviceId) return;
   const action = String(message.action || "");
+  const clientCommandId = typeof message.id === "string" && message.id.length <= 80
+    ? message.id
+    : randomToken(8);
   if (!ALLOWED_ACTIONS.has(action)) {
-    send(session.ws, { type: "command_result", id: message.id || "", action, success: false, reason: "unsupported_action" });
+    send(session.ws, { type: "command_result", id: clientCommandId, action, success: false, reason: "unsupported_action" });
     return;
   }
   const tv = tvConnections.get(session.deviceId);
   if (!tv || tv.ws.readyState !== WebSocket.OPEN) {
-    send(session.ws, { type: "command_result", id: message.id || "", action, success: false, reason: "tv_offline" });
+    send(session.ws, { type: "command_result", id: clientCommandId, action, success: false, reason: "tv_offline" });
     return;
   }
-  send(tv.ws, { type: "control", id: String(message.id || randomToken(8)), action });
+
+  const relayCommandId = randomToken(16);
+  const timer = setTimeout(() => {
+    const pending = pendingCommands.get(relayCommandId);
+    if (!pending) return;
+    pendingCommands.delete(relayCommandId);
+    send(pending.phone.ws, {
+      type: "command_result",
+      id: pending.clientCommandId,
+      action: pending.action,
+      success: false,
+      reason: "command_timeout"
+    });
+  }, COMMAND_TIMEOUT_MS);
+
+  pendingCommands.set(relayCommandId, {
+    phone: session,
+    tv,
+    deviceId: session.deviceId,
+    clientCommandId,
+    action,
+    timer
+  });
+  send(tv.ws, {
+    type: "control",
+    id: relayCommandId,
+    clientCommandId,
+    action
+  });
 }
 
 function handleMessage(session, raw) {
@@ -329,7 +370,17 @@ function handleMessage(session, raw) {
   if (message.type === "phone_unpair") return handlePhoneUnpair(session);
   if (message.type === "control") return handleControl(session, message);
   if (message.type === "command_result" && session.role === "tv") {
-    notifyPhones(session.deviceId, message);
+    const pending = pendingCommands.get(String(message.id || ""));
+    if (!pending || pending.tv !== session || pending.deviceId !== session.deviceId) return;
+    clearTimeout(pending.timer);
+    pendingCommands.delete(String(message.id));
+    send(pending.phone.ws, {
+      type: "command_result",
+      id: pending.clientCommandId,
+      action: pending.action,
+      success: message.success === true,
+      reason: typeof message.reason === "string" ? message.reason : (message.success === true ? "ok" : "command_failed")
+    });
     return;
   }
   if (message.type === "tv_capabilities" && session.role === "tv") {
@@ -405,8 +456,29 @@ wss.on("connection", (ws, req) => {
       tvConnections.delete(session.deviceId);
       for (const [code, entry] of pairingCodes) if (entry.tv === session) pairingCodes.delete(code);
       notifyPhones(session.deviceId, { type: "tv_status", online: false });
+      for (const [commandId, pending] of pendingCommands) {
+        if (pending.tv === session) {
+          clearTimeout(pending.timer);
+          pendingCommands.delete(commandId);
+          send(pending.phone.ws, {
+            type: "command_result",
+            id: pending.clientCommandId,
+            action: pending.action,
+            success: false,
+            reason: "tv_offline"
+          });
+        }
+      }
     }
-    if (session.role === "phone") removePhone(session);
+    if (session.role === "phone") {
+      removePhone(session);
+      for (const [commandId, pending] of pendingCommands) {
+        if (pending.phone === session) {
+          clearTimeout(pending.timer);
+          pendingCommands.delete(commandId);
+        }
+      }
+    }
     for (const [requestId, pending] of pendingPairs) {
       if (pending.phone === session) pendingPairs.delete(requestId);
       if (pending.tv === session) {
